@@ -1,0 +1,33 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  host-and-qemu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchains and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build gcc-arm-none-eabi qemu-system-arm python3
+      - name: Host CMake + ASan/UBSan + Bench + E2E
+        run: |
+          cmake -S . -B build_cmake -G Ninja
+          cmake --build build_cmake
+          ctest --test-dir build_cmake --output-on-failure -V
+      - name: Host TSan race check
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=thread \
+            -Ifirmware/include firmware/src/ringbuf_spsc.c firmware/src/trace_core.c \
+            tests/host_tsan/test_spsc_stress.c -lpthread -o build_cmake/test_tsan
+          setarch x86_64 -R ./build_cmake/test_tsan
+      - name: Bare-metal Cortex-M3 QEMU E2E
+        run: |
+          mkdir -p build_qemu
+          arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -std=c11 -O2 -g -ffreestanding -nostdlib \
+            -Wall -Wextra -Werror -Ifirmware/include \
+            firmware/ports/qemu_mps2/main_qemu.c firmware/src/ringbuf_spsc.c firmware/src/trace_core.c \
+            -T firmware/ports/qemu_mps2/mps2_an385.ld -lgcc -o build_qemu/rt_trace_qemu.elf
+          qemu-system-arm -M mps2-an385 -nographic -monitor none \
+            -semihosting-config enable=on,target=native \
+            -serial file:build_qemu/qemu_trace.rtbin -kernel build_qemu/rt_trace_qemu.elf
+          python3 host/analyzer/perfetto_pipeline.py build_qemu/qemu_trace.rtbin build_qemu/qemu_trace.pftrace
