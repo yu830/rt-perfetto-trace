@@ -59,3 +59,40 @@ jobs:
           assert len(r["priority_inversions"]) >= 1, f"expected priority inversion, got {r['priority_inversions']}"
           print("FreeRTOS QEMU E2E verified:", r["isr_count"], "ISRs,", len(r["priority_inversions"]), "priority inversions")
           PY
+      - name: Real RT-Thread Nano Cortex-M3 QEMU E2E
+        run: |
+          git clone --depth 1 https://github.com/RT-Thread/rtthread-nano.git third_party/rtthread-nano
+          mkdir -p build_qemu_rtthread
+          arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -std=c11 -O2 -g -ffreestanding -nostdlib \
+            -Wall -Wextra -Ifirmware/include -Ifirmware/ports/qemu_rtthread \
+            -Ithird_party/rtthread-nano/rt-thread/include \
+            firmware/ports/qemu_rtthread/main_rtthread.c \
+            firmware/src/ringbuf_spsc.c firmware/src/trace_core.c \
+            third_party/rtthread-nano/rt-thread/src/clock.c \
+            third_party/rtthread-nano/rt-thread/src/idle.c \
+            third_party/rtthread-nano/rt-thread/src/ipc.c \
+            third_party/rtthread-nano/rt-thread/src/irq.c \
+            third_party/rtthread-nano/rt-thread/src/kservice.c \
+            third_party/rtthread-nano/rt-thread/src/object.c \
+            third_party/rtthread-nano/rt-thread/src/scheduler.c \
+            third_party/rtthread-nano/rt-thread/src/thread.c \
+            third_party/rtthread-nano/rt-thread/src/timer.c \
+            third_party/rtthread-nano/rt-thread/libcpu/arm/cortex-m3/cpuport.c \
+            third_party/rtthread-nano/rt-thread/libcpu/arm/cortex-m3/context_gcc.S \
+            -T firmware/ports/qemu_mps2/mps2_an385.ld -lgcc \
+            -o build_qemu_rtthread/rtthread_rt_trace_qemu.elf
+          qemu-system-arm -M mps2-an385 -nographic -monitor none \
+            -semihosting-config enable=on,target=native \
+            -serial file:build_qemu_rtthread/rtthread_qemu.rtbin \
+            -kernel build_qemu_rtthread/rtthread_rt_trace_qemu.elf
+          python3 host/analyzer/perfetto_pipeline.py \
+            build_qemu_rtthread/rtthread_qemu.rtbin \
+            build_qemu_rtthread/rtthread_qemu.pftrace \
+            --json-report build_qemu_rtthread/rtthread_report.json
+          python3 - << 'PY'
+          import json
+          r = json.load(open("build_qemu_rtthread/rtthread_report.json"))
+          assert r["isr_count"] >= 10, f"expected >=10 ISRs, got {r['isr_count']}"
+          assert len(r["priority_inversions"]) >= 1, f"expected priority inversion, got {r['priority_inversions']}"
+          print("RT-Thread Nano QEMU E2E verified:", r["isr_count"], "ISRs,", len(r["priority_inversions"]), "priority inversions")
+          PY
